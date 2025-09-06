@@ -84,9 +84,18 @@ type CompanySubmissions struct {
 	Filings         FilingsWrapper `json:"filings"`
 }
 
-// FilingsWrapper contains the recent filings data
+// FilingsWrapper contains the recent filings data and archive file references
 type FilingsWrapper struct {
 	Recent CompanyFilings `json:"recent"`
+	Files  []ArchiveFile  `json:"files"`
+}
+
+// ArchiveFile represents an archived filing file reference
+type ArchiveFile struct {
+	Name        string `json:"name"`
+	FilingCount int    `json:"filingCount"`
+	FilingFrom  string `json:"filingFrom"`
+	FilingTo    string `json:"filingTo"`
 }
 
 // NewSECClient creates a new SEC API client
@@ -182,75 +191,158 @@ func (c *SECClient) GetCompanySubmissions(cik string) (*CompanySubmissions, erro
 	return &submissions, nil
 }
 
-// FilterFilingsByYear filters filings by the specified year
-func (c *SECClient) FilterFilingsByYear(submissions *CompanySubmissions, year int) ([]Filing, error) {
-	var filings []Filing
-	yearStr := strconv.Itoa(year)
+// GetArchivedSubmissions fetches archived submissions from a specific file
+func (c *SECClient) GetArchivedSubmissions(cik string, fileName string) (*CompanyFilings, error) {
+	// Pad CIK to 10 digits
+	cik = fmt.Sprintf("%010s", cik)
+	url := fmt.Sprintf("%s/submissions/%s", c.baseURL, fileName)
 
+	req, err := http.NewRequest("GET", url, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to create request: %w", err)
+	}
+
+	req.Header.Set("User-Agent", c.userAgent)
+	req.Header.Set("Accept", "application/json")
+
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("failed to make request: %w", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("API returned status code: %d", resp.StatusCode)
+	}
+
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read response body: %w", err)
+	}
+
+	var archivedFilings CompanyFilings
+	if err := json.Unmarshal(body, &archivedFilings); err != nil {
+		return nil, fmt.Errorf("failed to decode archived submissions JSON: %w", err)
+	}
+
+	return &archivedFilings, nil
+}
+
+// extractFilingsFromCompanyFilings extracts filings from a CompanyFilings struct for a given year
+func extractFilingsFromCompanyFilings(companyFilings *CompanyFilings, yearStr string, formFilter string) []Filing {
+	var filings []Filing
+	
 	// Get the length of any array to determine number of filings
-	numFilings := len(submissions.Filings.Recent.AccessionNumber)
+	numFilings := len(companyFilings.AccessionNumber)
 
 	for i := 0; i < numFilings; i++ {
 		// Extract filing date and check if it matches the year
-		if len(submissions.Filings.Recent.FilingDate) > i {
-			filingDateStr := submissions.Filings.Recent.FilingDate[i]
+		if len(companyFilings.FilingDate) > i {
+			filingDateStr := companyFilings.FilingDate[i]
 
 			// Check if the filing date starts with the specified year
 			if strings.HasPrefix(filingDateStr, yearStr) {
+				// Apply form filter early if specified
+				if formFilter != "" && len(companyFilings.Form) > i && companyFilings.Form[i] != formFilter {
+					continue
+				}
 				filing := Filing{}
 
 				// Safely extract all fields
-				if len(submissions.Filings.Recent.AccessionNumber) > i {
-					filing.AccessionNumber = submissions.Filings.Recent.AccessionNumber[i]
+				if len(companyFilings.AccessionNumber) > i {
+					filing.AccessionNumber = companyFilings.AccessionNumber[i]
 				}
 
 				filing.FilingDate = filingDateStr
 
-				if len(submissions.Filings.Recent.ReportDate) > i {
-					filing.ReportDate = submissions.Filings.Recent.ReportDate[i]
+				if len(companyFilings.ReportDate) > i {
+					filing.ReportDate = companyFilings.ReportDate[i]
 				}
 
-				if len(submissions.Filings.Recent.AcceptanceDate) > i {
-					filing.AcceptanceDate = submissions.Filings.Recent.AcceptanceDate[i]
+				if len(companyFilings.AcceptanceDate) > i {
+					filing.AcceptanceDate = companyFilings.AcceptanceDate[i]
 				}
 
-				if len(submissions.Filings.Recent.Act) > i {
-					filing.Act = submissions.Filings.Recent.Act[i]
+				if len(companyFilings.Act) > i {
+					filing.Act = companyFilings.Act[i]
 				}
 
-				if len(submissions.Filings.Recent.Form) > i {
-					filing.Form = submissions.Filings.Recent.Form[i]
+				if len(companyFilings.Form) > i {
+					filing.Form = companyFilings.Form[i]
 				}
 
-				if len(submissions.Filings.Recent.FileNumber) > i {
-					filing.FileNumber = submissions.Filings.Recent.FileNumber[i]
+				if len(companyFilings.FileNumber) > i {
+					filing.FileNumber = companyFilings.FileNumber[i]
 				}
 
-				if len(submissions.Filings.Recent.FilmNumber) > i {
-					filing.FilmNumber = submissions.Filings.Recent.FilmNumber[i]
+				if len(companyFilings.FilmNumber) > i {
+					filing.FilmNumber = companyFilings.FilmNumber[i]
 				}
 
-				if len(submissions.Filings.Recent.Items) > i {
-					filing.Items = submissions.Filings.Recent.Items[i]
+				if len(companyFilings.Items) > i {
+					filing.Items = companyFilings.Items[i]
 				}
 
-				if len(submissions.Filings.Recent.Size) > i {
-					filing.Size = submissions.Filings.Recent.Size[i]
+				if len(companyFilings.Size) > i {
+					filing.Size = companyFilings.Size[i]
 				}
 
-				if len(submissions.Filings.Recent.IsXBRL) > i {
-					filing.IsXBRL = submissions.Filings.Recent.IsXBRL[i]
+				if len(companyFilings.IsXBRL) > i {
+					filing.IsXBRL = companyFilings.IsXBRL[i]
 				}
 
-				if len(submissions.Filings.Recent.IsInlineXBRL) > i {
-					filing.IsInlineXBRL = submissions.Filings.Recent.IsInlineXBRL[i]
+				if len(companyFilings.IsInlineXBRL) > i {
+					filing.IsInlineXBRL = companyFilings.IsInlineXBRL[i]
 				}
 
-				if len(submissions.Filings.Recent.PrimaryDocument) > i {
-					filing.PrimaryDocument = submissions.Filings.Recent.PrimaryDocument[i]
+				if len(companyFilings.PrimaryDocument) > i {
+					filing.PrimaryDocument = companyFilings.PrimaryDocument[i]
 				}
 
 				filings = append(filings, filing)
+			}
+		}
+	}
+
+	return filings
+}
+
+// FilterFilingsByYear filters filings by the specified year and optionally by form type, including archived filings
+func (c *SECClient) FilterFilingsByYear(submissions *CompanySubmissions, year int, formFilter string) ([]Filing, error) {
+	yearStr := strconv.Itoa(year)
+	
+	// First, search in recent filings
+	filings := extractFilingsFromCompanyFilings(&submissions.Filings.Recent, yearStr, formFilter)
+	
+	// If no filings found in recent data, search archived files
+	if len(filings) == 0 && len(submissions.Filings.Files) > 0 {
+		fmt.Printf("No filings found in recent data for %s", yearStr)
+		if formFilter != "" {
+			fmt.Printf(" (form: %s)", formFilter)
+		}
+		fmt.Println(", searching archived files...")
+		
+		// Find archive files that might contain filings for the requested year
+		for _, archiveFile := range submissions.Filings.Files {
+			// Check if this archive file's date range might contain our target year
+			if strings.Contains(archiveFile.FilingFrom, yearStr) || strings.Contains(archiveFile.FilingTo, yearStr) {
+				fmt.Printf("Searching archive file: %s (%s to %s)\n", archiveFile.Name, archiveFile.FilingFrom, archiveFile.FilingTo)
+				
+				// Fetch the archived filings using the CIK from submissions
+				archivedFilings, err := c.GetArchivedSubmissions(submissions.CIK, archiveFile.Name)
+				if err != nil {
+					fmt.Printf("Failed to fetch archive file %s: %v\n", archiveFile.Name, err)
+					continue
+				}
+				
+				// Extract filings from this archive
+				archiveFilings := extractFilingsFromCompanyFilings(archivedFilings, yearStr, formFilter)
+				filings = append(filings, archiveFilings...)
+				
+				// For specific forms like 10-K, we can often stop after finding one in recent years
+				if formFilter != "" && len(filings) > 0 {
+					break
+				}
 			}
 		}
 	}
@@ -332,7 +424,7 @@ func ConvertHTMLToPDF(htmlContent []byte, outputPath string) error {
 }
 
 // GetFilingsByTickerAndYear fetches all filings for a ticker symbol and year
-func (c *SECClient) GetFilingsByTickerAndYear(ticker string, year int) ([]Filing, error) {
+func (c *SECClient) GetFilingsByTickerAndYear(ticker string, year int, formFilter string) ([]Filing, error) {
 	// Get CIK for ticker
 	cik, err := c.GetCIKByTicker(ticker)
 	if err != nil {
@@ -345,8 +437,8 @@ func (c *SECClient) GetFilingsByTickerAndYear(ticker string, year int) ([]Filing
 		return nil, fmt.Errorf("failed to get submissions for CIK %s: %w", cik, err)
 	}
 
-	// Filter filings by year
-	filings, err := c.FilterFilingsByYear(submissions, year)
+	// Filter filings by year and form type
+	filings, err := c.FilterFilingsByYear(submissions, year, formFilter)
 	if err != nil {
 		return nil, fmt.Errorf("failed to filter filings by year %d: %w", year, err)
 	}
@@ -395,7 +487,7 @@ func main() {
 
 	fmt.Printf("Fetching filings for %s in year %d...\n", ticker, year)
 
-	filings, err := client.GetFilingsByTickerAndYear(ticker, year)
+	filings, err := client.GetFilingsByTickerAndYear(ticker, year, formFilter)
 	if err != nil {
 		fmt.Printf("Error: %v\n", err)
 		os.Exit(1)
@@ -409,11 +501,6 @@ func main() {
 	fmt.Printf("Found %d filings for %s in %d:\n\n", len(filings), ticker, year)
 
 	for i, filing := range filings {
-		// Apply form filter if specified
-		if formFilter != "" && filing.Form != formFilter {
-			continue
-		}
-
 		fmt.Printf("Filing #%d:\n", i+1)
 		fmt.Printf("  Form: %s\n", filing.Form)
 		fmt.Printf("  Filing Date: %s\n", filing.FilingDate)
